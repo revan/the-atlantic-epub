@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 from xml.etree.ElementTree import fromstring
 
 from magazine_scraper.pipeline import run_pipeline
+from magazine_scraper.scraper import BlockedError
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,12 @@ def backfill(output_dir: Path) -> None:
             run_pipeline(url, output_dir)
             successes += 1
             logger.info("Success %d/%d: %s", i, total, url)
+        except BlockedError:
+            # Every later request would be refused too; stop instead of hammering the site.
+            logger.exception("Blocked on %d/%d: %s — stopping backfill", i, total, url)
+            failed_urls.extend(urls[i - 1 :])
+            failures += total - i + 1
+            break
         except Exception:
             failures += 1
             failed_urls.append(url)

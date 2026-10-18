@@ -1,9 +1,23 @@
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Tag
-from playwright.sync_api import BrowserContext, sync_playwright
+from playwright.sync_api import BrowserContext, Response, sync_playwright
 
 from magazine_scraper.models import Article, TableOfContents
+
+BLOCKED_TITLE = "Your access has been blocked"
+
+
+class BlockedError(RuntimeError):
+    """The site refused the request (403 or its "access has been blocked" page)."""
+
+
+def check_not_blocked(url: str, response: Response | None, title: str) -> None:
+    """Raise BlockedError if the site blocked the request instead of serving content."""
+    if response is not None and response.status == 403:
+        raise BlockedError(f"403 Forbidden from {url}")
+    if BLOCKED_TITLE in title:
+        raise BlockedError(f"Blocked page served for {url}")
 
 
 def scrape_toc(url: str) -> TableOfContents:
@@ -11,7 +25,8 @@ def scrape_toc(url: str) -> TableOfContents:
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page()
-        page.goto(url, wait_until="domcontentloaded")
+        response = page.goto(url, wait_until="domcontentloaded")
+        check_not_blocked(url, response, page.title())
 
         # Extract issue title from the <h1>
         h1 = page.query_selector("h1")
@@ -63,8 +78,8 @@ def scrape_article(article: Article, browser: BrowserContext) -> None:
     """Scrape an individual article page to get its content."""
     page = browser.new_page()
     try:
-        page.goto(article.url, wait_until="domcontentloaded")
-
+        response = page.goto(article.url, wait_until="domcontentloaded")
+        check_not_blocked(article.url, response, page.title())
         html = page.content()
     finally:
         page.close()

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from magazine_scraper.models import Article
-from magazine_scraper.scraper import scrape_article, scrape_toc
+from magazine_scraper.scraper import BlockedError, scrape_article, scrape_toc
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -298,3 +298,44 @@ def test_scrape_toc_waits_for_domcontentloaded(mock_playwright: MagicMock) -> No
 
     mock_page = mock_playwright.chromium.launch.return_value.new_page.return_value
     assert mock_page.goto.call_args.kwargs["wait_until"] == "domcontentloaded"
+
+
+BLOCKED_HTML = """
+<html><head><title>Your access has been blocked – The Atlantic</title></head>
+<body><h1>Your access has been blocked.</h1></body></html>
+"""
+
+
+@pytest.mark.parametrize("toc_html", [BLOCKED_HTML])
+def test_scrape_toc_raises_on_block_page(mock_playwright: MagicMock) -> None:
+    with (
+        patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright),
+        pytest.raises(BlockedError),
+    ):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+
+
+def test_scrape_toc_raises_on_403(mock_playwright: MagicMock) -> None:
+    page = mock_playwright.chromium.launch.return_value.new_page.return_value
+    page.goto.return_value = MagicMock(status=403)
+    with (
+        patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright),
+        pytest.raises(BlockedError, match="403"),
+    ):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+
+
+@pytest.mark.parametrize("article_html", [BLOCKED_HTML])
+def test_scrape_article_raises_on_block_page(mock_article_browser: MagicMock) -> None:
+    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
+    with pytest.raises(BlockedError):
+        scrape_article(article, mock_article_browser)
+    assert article.content is None
+
+
+def test_scrape_article_raises_on_403(mock_article_browser: MagicMock) -> None:
+    mock_article_browser.new_page.return_value.goto.return_value = MagicMock(status=403)
+    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
+    with pytest.raises(BlockedError, match="403"):
+        scrape_article(article, mock_article_browser)
+    mock_article_browser.new_page.return_value.close.assert_called_once()
