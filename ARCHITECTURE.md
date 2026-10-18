@@ -21,7 +21,6 @@ Magazine Scraper scrapes a magazine website and assembles the content into an EP
 | `magazine_scraper/auth.py` | Browser context for scraping (no login — see the README) |
 | `magazine_scraper/jobs.py` | Background scrape queue, one worker at a time |
 | `magazine_scraper/server.py` | FastAPI app: list files, download a file, scrape a month |
-| `magazine_scraper/backfill.py` | Walks the issue sitemap and runs the pipeline for each |
 | `frontend/` | React UI: a card per issue, scrape and download |
 
 ## Tech Stack
