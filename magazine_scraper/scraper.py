@@ -1,9 +1,8 @@
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Tag
-from playwright.sync_api import BrowserContext, Response, sync_playwright
+from playwright.sync_api import BrowserContext, Response
 
-from magazine_scraper.auth import USER_AGENT
 from magazine_scraper.models import Article, TableOfContents
 
 BLOCKED_TITLE = "Your access has been blocked"
@@ -21,11 +20,15 @@ def check_not_blocked(url: str, response: Response | None, title: str) -> None:
         raise BlockedError(f"Blocked page served for {url}")
 
 
-def scrape_toc(url: str) -> TableOfContents:
-    """Scrape the Table of Contents page to extract article URLs."""
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(user_agent=USER_AGENT)
+def scrape_toc(url: str, browser: BrowserContext) -> TableOfContents:
+    """Scrape the Table of Contents page to extract article URLs.
+
+    Takes the shared browser context so the Cloudflare clearance cookie this
+    first page earns is reused by every article fetch in the same run.  The
+    context already carries the desktop user agent, so pages inherit it.
+    """
+    page = browser.new_page()
+    try:
         response = page.goto(url, wait_until="domcontentloaded")
         check_not_blocked(url, response, page.title())
 
@@ -69,8 +72,8 @@ def scrape_toc(url: str) -> TableOfContents:
             seen.add(href)
 
             articles.append(Article(title=text, url=href))
-
-        browser.close()
+    finally:
+        page.close()
 
     return TableOfContents(title=title, articles=articles, cover_image_url=cover_image_url)
 

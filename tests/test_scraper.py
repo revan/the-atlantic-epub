@@ -1,10 +1,9 @@
 from collections.abc import Generator
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
-from magazine_scraper.auth import USER_AGENT
 from magazine_scraper.models import Article
 from magazine_scraper.scraper import BlockedError, scrape_article, scrape_toc
 
@@ -17,8 +16,8 @@ def toc_html() -> str:
 
 
 @pytest.fixture()
-def mock_playwright(toc_html: str) -> Generator[MagicMock]:
-    """Build a mock sync_playwright context that serves fixture HTML."""
+def mock_toc_context(toc_html: str) -> Generator[MagicMock]:
+    """Build a mock BrowserContext whose pages serve the TOC fixture HTML."""
     from playwright.sync_api import sync_playwright
 
     # Real Playwright page with fixture content (no network)
@@ -27,28 +26,23 @@ def mock_playwright(toc_html: str) -> Generator[MagicMock]:
     page = browser.new_page()
     page.set_content(toc_html)
 
-    # Wrap the real page so goto is a no-op (content is already loaded)
+    # Wrap the real page so goto is a no-op (content is already loaded) and
+    # close is harmless — the shared context stays open across the run.
     mock_page = MagicMock(wraps=page)
     mock_page.goto = MagicMock()
+    mock_page.close = MagicMock()
 
-    # Mock that returns this pre-loaded page
-    mock_pw = MagicMock()
-    mock_browser = MagicMock()
-    mock_browser.new_page.return_value = mock_page
-    mock_browser.close = browser.close
-    mock_pw.chromium.launch.return_value = mock_browser
-    mock_pw.__enter__ = MagicMock(return_value=mock_pw)
-    mock_pw.__exit__ = MagicMock(return_value=False)
+    mock_context = MagicMock()
+    mock_context.new_page.return_value = mock_page
 
-    yield mock_pw
+    yield mock_context
 
     browser.close()
     pw.stop()
 
 
-def test_scrape_toc_extracts_title_and_articles(mock_playwright: MagicMock) -> None:
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+def test_scrape_toc_extracts_title_and_articles(mock_toc_context: MagicMock) -> None:
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
     assert toc.title == "The Atlantic September 2099"
     assert len(toc.articles) == 3
@@ -63,19 +57,17 @@ def test_scrape_toc_extracts_title_and_articles(mock_playwright: MagicMock) -> N
         assert "/games/" not in a.url
 
 
-def test_scrape_toc_deduplicates_links(mock_playwright: MagicMock) -> None:
+def test_scrape_toc_deduplicates_links(mock_toc_context: MagicMock) -> None:
     """The fixture has a duplicate link for the first article; it should appear only once."""
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
     urls = [a.url for a in toc.articles]
     assert len(urls) == len(set(urls))
 
 
-def test_scrape_toc_extracts_cover_image_url(mock_playwright: MagicMock) -> None:
+def test_scrape_toc_extracts_cover_image_url(mock_toc_context: MagicMock) -> None:
     """The fixture has a cover <img> with class IssueDescription_cover__*."""
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
     assert toc.cover_image_url == "https://cdn.example.com/covers/2099-09-cover.jpg"
 
@@ -97,28 +89,22 @@ def test_scrape_toc_cover_image_url_none_when_missing() -> None:
 
     mock_page = MagicMock(wraps=page)
     mock_page.goto = MagicMock()
+    mock_page.close = MagicMock()
 
-    mock_pw = MagicMock()
-    mock_browser = MagicMock()
-    mock_browser.new_page.return_value = mock_page
-    mock_browser.close = browser.close
-    mock_pw.chromium.launch.return_value = mock_browser
-    mock_pw.__enter__ = MagicMock(return_value=mock_pw)
-    mock_pw.__exit__ = MagicMock(return_value=False)
+    mock_context = MagicMock()
+    mock_context.new_page.return_value = mock_page
 
     try:
-        with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_pw):
-            toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_context)
         assert toc.cover_image_url is None
     finally:
         browser.close()
         pw.stop()
 
 
-def test_scrape_toc_normalizes_relative_urls(mock_playwright: MagicMock) -> None:
+def test_scrape_toc_normalizes_relative_urls(mock_toc_context: MagicMock) -> None:
     """Relative hrefs should be expanded to absolute URLs."""
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
     last = toc.articles[-1]
     assert last.title == "The Last Library on Mars"
@@ -288,27 +274,24 @@ def test_scrape_article_multi_hr_extracts_subtitle_and_author(
     assert scraped_multi_hr_article.author == "Test Writer"
 
 
-def test_scrape_toc_waits_for_domcontentloaded(mock_playwright: MagicMock) -> None:
+def test_scrape_toc_waits_for_domcontentloaded(mock_toc_context: MagicMock) -> None:
     """theatlantic.com never reaches network idle, so networkidle must not come back.
 
     Ads and analytics poll continuously; waiting for networkidle made every
     TOC scrape time out after 30 seconds.
     """
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+    scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
-    mock_page = mock_playwright.chromium.launch.return_value.new_page.return_value
+    mock_page = mock_toc_context.new_page.return_value
     assert mock_page.goto.call_args.kwargs["wait_until"] == "domcontentloaded"
 
 
-def test_scrape_toc_sends_chrome_user_agent(mock_playwright: MagicMock) -> None:
-    """The default HeadlessChrome user agent gets a 403 block page."""
-    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+def test_scrape_toc_closes_its_page_but_not_the_context(mock_toc_context: MagicMock) -> None:
+    """The page is closed, but the shared context stays open for the article fetches."""
+    scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
-    new_page = mock_playwright.chromium.launch.return_value.new_page
-    assert new_page.call_args.kwargs["user_agent"] == USER_AGENT
-    assert "Headless" not in USER_AGENT
+    mock_toc_context.new_page.return_value.close.assert_called_once()
+    mock_toc_context.close.assert_not_called()
 
 
 BLOCKED_HTML = """
@@ -318,22 +301,16 @@ BLOCKED_HTML = """
 
 
 @pytest.mark.parametrize("toc_html", [BLOCKED_HTML])
-def test_scrape_toc_raises_on_block_page(mock_playwright: MagicMock) -> None:
-    with (
-        patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright),
-        pytest.raises(BlockedError),
-    ):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+def test_scrape_toc_raises_on_block_page(mock_toc_context: MagicMock) -> None:
+    with pytest.raises(BlockedError):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
 
-def test_scrape_toc_raises_on_403(mock_playwright: MagicMock) -> None:
-    page = mock_playwright.chromium.launch.return_value.new_page.return_value
+def test_scrape_toc_raises_on_403(mock_toc_context: MagicMock) -> None:
+    page = mock_toc_context.new_page.return_value
     page.goto.return_value = MagicMock(status=403)
-    with (
-        patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright),
-        pytest.raises(BlockedError, match="403"),
-    ):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+    with pytest.raises(BlockedError, match="403"):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
 
 
 @pytest.mark.parametrize("article_html", [BLOCKED_HTML])

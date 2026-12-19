@@ -12,6 +12,7 @@ one impossible:
   credential flow cannot be made to work from automation.
 """
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 
@@ -28,9 +29,25 @@ USER_AGENT = (
 )
 
 
+def _headless() -> bool:
+    """Whether to launch Chromium headless.
+
+    Default is headful: Cloudflare's managed (invisible) challenge passes far
+    more often for a real-looking headful browser than for headless Chromium,
+    which it detects regardless of user agent.  In Docker we run headful under
+    Xvfb (see the Dockerfile).  Set ``SCRAPER_HEADLESS=1`` for environments
+    without a display where headful cannot start.
+    """
+    return os.environ.get("SCRAPER_HEADLESS", "0") == "1"
+
+
 @contextmanager
 def browser_context() -> Generator[BrowserContext, None, None]:
     """Launch a browser and yield a context for scraping.
+
+    One context is shared across the whole run (table of contents *and* every
+    article), so the Cloudflare clearance cookie earned on the first page is
+    reused for the rest instead of re-challenging on each request.
 
     Use as a context manager so the browser and Playwright subprocess are
     always cleaned up::
@@ -39,7 +56,7 @@ def browser_context() -> Generator[BrowserContext, None, None]:
             ...
     """
     pw = sync_playwright().start()
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(headless=_headless())
     try:
         yield browser.new_context(user_agent=USER_AGENT)
     finally:

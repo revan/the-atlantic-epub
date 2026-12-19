@@ -1,0 +1,41 @@
+from unittest.mock import patch
+
+import pytest
+
+from magazine_scraper.auth import USER_AGENT, browser_context
+
+
+def test_user_agent_is_not_headless() -> None:
+    """Playwright's default HeadlessChrome user agent gets a 403 block page."""
+    assert "Headless" not in USER_AGENT
+
+
+def test_user_agent_advertises_linux() -> None:
+    """A Linux UA matches the Docker runtime; a macOS UA read as inconsistent."""
+    assert "Linux" in USER_AGENT
+
+
+def test_browser_context_is_headful_and_sets_user_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Headful (so Cloudflare's challenge passes) with the desktop UA on the context."""
+    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
+    with patch("magazine_scraper.auth.sync_playwright") as sp:
+        pw = sp.return_value.start.return_value
+        browser = pw.chromium.launch.return_value
+        with browser_context() as ctx:
+            assert ctx is browser.new_context.return_value
+
+    assert pw.chromium.launch.call_args.kwargs["headless"] is False
+    assert browser.new_context.call_args.kwargs["user_agent"] == USER_AGENT
+
+
+def test_browser_context_honors_headless_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SCRAPER_HEADLESS=1 forces headless for environments without a display."""
+    monkeypatch.setenv("SCRAPER_HEADLESS", "1")
+    with patch("magazine_scraper.auth.sync_playwright") as sp:
+        pw = sp.return_value.start.return_value
+        with browser_context():
+            pass
+
+    assert pw.chromium.launch.call_args.kwargs["headless"] is True
