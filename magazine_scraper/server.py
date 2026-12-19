@@ -21,6 +21,14 @@ from pydantic import BaseModel, Field
 
 from magazine_scraper import jobs
 
+# Configure the application loggers so pipeline progress and job tracebacks
+# reach stdout.  uvicorn only configures its own loggers, so without this the
+# container shows nothing but HTTP access lines and a hung scrape looks silent.
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_OUTPUT_DIR = "/data/output"

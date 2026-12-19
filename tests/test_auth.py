@@ -30,6 +30,34 @@ def test_browser_context_is_headful_and_sets_user_agent(
     assert browser.new_context.call_args.kwargs["user_agent"] == USER_AGENT
 
 
+def test_browser_context_hardens_chromium_launch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Container-hardening flags keep Chromium from wedging on a constrained host."""
+    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
+    with patch("magazine_scraper.auth.sync_playwright") as sp:
+        pw = sp.return_value.start.return_value
+        with browser_context():
+            pass
+
+    args = pw.chromium.launch.call_args.kwargs["args"]
+    assert "--no-sandbox" in args
+    assert "--disable-dev-shm-usage" in args
+    assert "--disable-gpu" in args
+
+
+def test_browser_context_sets_default_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every operation is time-bounded so a stuck page fails instead of hanging."""
+    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
+    monkeypatch.setenv("SCRAPER_TIMEOUT_SECONDS", "45")
+    with patch("magazine_scraper.auth.sync_playwright") as sp:
+        pw = sp.return_value.start.return_value
+        context = pw.chromium.launch.return_value.new_context.return_value
+        with browser_context():
+            pass
+
+    context.set_default_navigation_timeout.assert_called_once_with(45_000)
+    context.set_default_timeout.assert_called_once_with(45_000)
+
+
 def test_browser_context_honors_headless_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """SCRAPER_HEADLESS=1 forces headless for environments without a display."""
     monkeypatch.setenv("SCRAPER_HEADLESS", "1")

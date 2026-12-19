@@ -28,6 +28,17 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 )
 
+# Chromium flags for running reliably inside a container.  Without these,
+# Chromium can wedge or crash on a constrained host (e.g. a NAS): the setuid
+# sandbox cannot initialise as root, the default /dev/shm is too small for its
+# shared-memory use, and there is no real GPU behind Xvfb.  Each symptom shows
+# up as a hung page load rather than a clean error.
+LAUNCH_ARGS = [
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+]
+
 
 def _headless() -> bool:
     """Whether to launch Chromium headless.
@@ -41,13 +52,24 @@ def _headless() -> bool:
     return os.environ.get("SCRAPER_HEADLESS", "0") == "1"
 
 
+def _timeout_ms() -> int:
+    """Default timeout for every browser operation, in milliseconds.
+
+    Bounds navigation and actions so a wedged page fails the job (visibly, with
+    a TimeoutError) instead of hanging forever.  Override with
+    ``SCRAPER_TIMEOUT_SECONDS``.
+    """
+    return int(os.environ.get("SCRAPER_TIMEOUT_SECONDS", "60")) * 1000
+
+
 @contextmanager
 def browser_context() -> Generator[BrowserContext, None, None]:
     """Launch a browser and yield a context for scraping.
 
     One context is shared across the whole run (table of contents *and* every
     article), so the Cloudflare clearance cookie earned on the first page is
-    reused for the rest instead of re-challenging on each request.
+    reused for the rest instead of re-challenging on each request.  A default
+    timeout bounds every operation so a stuck page cannot hang the job.
 
     Use as a context manager so the browser and Playwright subprocess are
     always cleaned up::
@@ -56,9 +78,13 @@ def browser_context() -> Generator[BrowserContext, None, None]:
             ...
     """
     pw = sync_playwright().start()
-    browser = pw.chromium.launch(headless=_headless())
+    browser = pw.chromium.launch(headless=_headless(), args=LAUNCH_ARGS)
     try:
-        yield browser.new_context(user_agent=USER_AGENT)
+        context = browser.new_context(user_agent=USER_AGENT)
+        timeout = _timeout_ms()
+        context.set_default_navigation_timeout(timeout)
+        context.set_default_timeout(timeout)
+        yield context
     finally:
         browser.close()
         pw.stop()
