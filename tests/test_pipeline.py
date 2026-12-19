@@ -12,12 +12,12 @@ def _fake_toc() -> TableOfContents:
 
 
 def test_run_pipeline_produces_output(tmp_path: Path):
-    mock_context = MagicMock()
+    mock_session = MagicMock()
     mock_ctx_manager = MagicMock()
-    mock_ctx_manager.__enter__ = MagicMock(return_value=mock_context)
+    mock_ctx_manager.__enter__ = MagicMock(return_value=mock_session)
     mock_ctx_manager.__exit__ = MagicMock(return_value=False)
     with (
-        patch("magazine_scraper.pipeline.browser_context", return_value=mock_ctx_manager),
+        patch("magazine_scraper.pipeline.http_session", return_value=mock_ctx_manager),
         patch("magazine_scraper.pipeline.scrape_toc", return_value=_fake_toc()),
         patch("magazine_scraper.pipeline.time.sleep"),
     ):
@@ -28,20 +28,20 @@ def test_run_pipeline_produces_output(tmp_path: Path):
     mock_ctx_manager.__exit__.assert_called_once()
 
 
-def test_run_pipeline_scrapes_toc_with_shared_context(tmp_path: Path):
-    """The TOC is fetched through the same context the articles use."""
-    mock_context = MagicMock()
+def test_run_pipeline_scrapes_toc_with_shared_session(tmp_path: Path):
+    """The TOC is fetched through the same session the articles use."""
+    mock_session = MagicMock()
     mock_ctx_manager = MagicMock()
-    mock_ctx_manager.__enter__ = MagicMock(return_value=mock_context)
+    mock_ctx_manager.__enter__ = MagicMock(return_value=mock_session)
     mock_ctx_manager.__exit__ = MagicMock(return_value=False)
     with (
-        patch("magazine_scraper.pipeline.browser_context", return_value=mock_ctx_manager),
+        patch("magazine_scraper.pipeline.http_session", return_value=mock_ctx_manager),
         patch("magazine_scraper.pipeline.scrape_toc", return_value=_fake_toc()) as mock_scrape_toc,
         patch("magazine_scraper.pipeline.time.sleep"),
     ):
         run_pipeline("https://example.com/issue-1", tmp_path)
 
-    mock_scrape_toc.assert_called_once_with("https://example.com/issue-1", mock_context)
+    mock_scrape_toc.assert_called_once_with("https://example.com/issue-1", mock_session)
 
 
 @pytest.mark.parametrize(
@@ -81,7 +81,7 @@ def test_run_pipeline_reports_progress(tmp_path: Path):
     mock_ctx_manager.__exit__ = MagicMock(return_value=False)
     steps: list[tuple[str, int, int]] = []
     with (
-        patch("magazine_scraper.pipeline.browser_context", return_value=mock_ctx_manager),
+        patch("magazine_scraper.pipeline.http_session", return_value=mock_ctx_manager),
         patch("magazine_scraper.pipeline.scrape_toc", return_value=_fake_toc()),
         patch("magazine_scraper.pipeline.time.sleep"),
     ):

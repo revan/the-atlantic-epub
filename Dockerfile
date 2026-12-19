@@ -10,8 +10,6 @@ COPY frontend ./
 RUN npm run build
 
 
-# The official mcr.microsoft.com/playwright/python images ship Python 3.12,
-# which is below this project's requires-python, so build from python:3.14.
 FROM python:3.14-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -31,9 +29,6 @@ WORKDIR /app
 # Dependencies first so edits to the source don't invalidate the layer.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
-
-# Chromium plus the system libraries it needs.
-RUN playwright install --with-deps chromium
 
 COPY magazine_scraper ./magazine_scraper
 COPY --from=frontend /build/dist ./static

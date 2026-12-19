@@ -1,8 +1,9 @@
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Tag
-from playwright.sync_api import BrowserContext, Response
+from curl_cffi.requests import Session
 
+from magazine_scraper.auth import request_timeout
 from magazine_scraper.models import Article, TableOfContents
 
 BLOCKED_TITLE = "Your access has been blocked"
@@ -12,83 +13,78 @@ class BlockedError(RuntimeError):
     """The site refused the request (403 or its "access has been blocked" page)."""
 
 
-def check_not_blocked(url: str, response: Response | None, title: str) -> None:
-    """Raise BlockedError if the site blocked the request instead of serving content."""
-    if response is not None and response.status == 403:
+def _attr(tag: Tag, name: str) -> str:
+    """Return a single attribute value as a string (BeautifulSoup may give a list)."""
+    value = tag.get(name)
+    if isinstance(value, list):
+        return value[0] if value else ""
+    return value or ""
+
+
+def _fetch(session: Session, url: str) -> BeautifulSoup:
+    """GET a page; raise BlockedError if the site blocked us, else return parsed HTML."""
+    response = session.get(url, timeout=request_timeout())
+    if response.status_code == 403:
         raise BlockedError(f"403 Forbidden from {url}")
-    if BLOCKED_TITLE in title:
+    soup = BeautifulSoup(response.text, "lxml")
+    title_tag = soup.find("title")
+    if title_tag is not None and BLOCKED_TITLE in title_tag.get_text():
         raise BlockedError(f"Blocked page served for {url}")
+    return soup
 
 
-def scrape_toc(url: str, browser: BrowserContext) -> TableOfContents:
+def scrape_toc(url: str, session: Session) -> TableOfContents:
     """Scrape the Table of Contents page to extract article URLs.
 
-    Takes the shared browser context so the Cloudflare clearance cookie this
-    first page earns is reused by every article fetch in the same run.  The
-    context already carries the desktop user agent, so pages inherit it.
+    Uses the shared session so cookies carry over to the article fetches.
     """
-    page = browser.new_page()
-    try:
-        response = page.goto(url, wait_until="domcontentloaded")
-        check_not_blocked(url, response, page.title())
+    soup = _fetch(session, url)
 
-        # Extract issue title from the <h1>
-        h1 = page.query_selector("h1")
-        raw_title = (h1.text_content() or "").strip() if h1 else "Unknown Issue"
-        title = f"The Atlantic {raw_title}" if raw_title != "Unknown Issue" else raw_title
+    # Extract issue title from the <h1>
+    h1 = soup.find("h1")
+    raw_title = h1.get_text(strip=True) if isinstance(h1, Tag) else "Unknown Issue"
+    title = f"The Atlantic {raw_title}" if raw_title != "Unknown Issue" else raw_title
 
-        # Extract cover image URL (the image beside "In This Issue")
-        cover_img = page.query_selector("img[class*='IssueDescription_cover']")
-        cover_image_url = cover_img.get_attribute("src") if cover_img else None
+    # Extract cover image URL (the image beside "In This Issue")
+    cover_img = soup.select_one("img[class*='IssueDescription_cover']")
+    cover_image_url = _attr(cover_img, "src") if cover_img else None
 
-        # Extract article links: include /magazine/ paths, exclude /magazine/toc and /games/
-        link_elements = page.query_selector_all('a[href*="/magazine/"]')
-        seen: set[str] = set()
-        articles: list[Article] = []
-        for link in link_elements:
-            href = link.get_attribute("href") or ""
-            parsed = urlparse(href)
-            path = parsed.path
+    # Extract article links: include /magazine/ paths, exclude /magazine/toc and /games/
+    seen: set[str] = set()
+    articles: list[Article] = []
+    for link in soup.select('a[href*="/magazine/"]'):
+        href = _attr(link, "href")
+        path = urlparse(href).path
 
-            # Filter: must start with /magazine/, must not be /magazine/toc*,
-            # must not be bare /magazine/ or /magazine/backissues/
-            if not path.startswith("/magazine/"):
-                continue
-            if path.startswith("/magazine/toc"):
-                continue
-            if path in ("/magazine/", "/magazine/backissues/"):
-                continue
+        # Filter: must start with /magazine/, must not be /magazine/toc*,
+        # must not be bare /magazine/ or /magazine/backissues/
+        if not path.startswith("/magazine/"):
+            continue
+        if path.startswith("/magazine/toc"):
+            continue
+        if path in ("/magazine/", "/magazine/backissues/"):
+            continue
 
-            # Normalize to absolute URL
-            if href.startswith("/"):
-                href = f"https://www.theatlantic.com{href}"
+        # Normalize to absolute URL
+        if href.startswith("/"):
+            href = f"https://www.theatlantic.com{href}"
 
-            text = (link.text_content() or "").strip()
-            if not text:
-                continue
+        text = link.get_text(strip=True)
+        if not text:
+            continue
 
-            if href in seen:
-                continue
-            seen.add(href)
+        if href in seen:
+            continue
+        seen.add(href)
 
-            articles.append(Article(title=text, url=href))
-    finally:
-        page.close()
+        articles.append(Article(title=text, url=href))
 
     return TableOfContents(title=title, articles=articles, cover_image_url=cover_image_url)
 
 
-def scrape_article(article: Article, browser: BrowserContext) -> None:
+def scrape_article(article: Article, session: Session) -> None:
     """Scrape an individual article page to get its content."""
-    page = browser.new_page()
-    try:
-        response = page.goto(article.url, wait_until="domcontentloaded")
-        check_not_blocked(article.url, response, page.title())
-        html = page.content()
-    finally:
-        page.close()
-
-    soup = BeautifulSoup(html, "lxml")
+    soup = _fetch(session, article.url)
 
     # Extract subtitle from the article header
     desc_el = soup.select_one('div[data-flatplan-description="true"] p')

@@ -1,4 +1,3 @@
-from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -9,40 +8,26 @@ from magazine_scraper.scraper import BlockedError, scrape_article, scrape_toc
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
+BLOCKED_HTML = """
+<html><head><title>Your access has been blocked – The Atlantic</title></head>
+<body><h1>Your access has been blocked.</h1></body></html>
+"""
+
+
+def make_session(text: str, status_code: int = 200) -> MagicMock:
+    """A mock HTTP session whose every GET returns the given HTML and status."""
+    session = MagicMock()
+    session.get.return_value = MagicMock(status_code=status_code, text=text, content=b"")
+    return session
+
 
 @pytest.fixture()
 def toc_html() -> str:
     return (FIXTURES_DIR / "toc_sample.html").read_text()
 
 
-@pytest.fixture()
-def mock_toc_context(toc_html: str) -> Generator[MagicMock]:
-    """Build a mock BrowserContext whose pages serve the TOC fixture HTML."""
-    from playwright.sync_api import sync_playwright
-
-    # Real Playwright page with fixture content (no network)
-    pw = sync_playwright().start()
-    browser = pw.chromium.launch()
-    page = browser.new_page()
-    page.set_content(toc_html)
-
-    # Wrap the real page so goto is a no-op (content is already loaded) and
-    # close is harmless — the shared context stays open across the run.
-    mock_page = MagicMock(wraps=page)
-    mock_page.goto = MagicMock()
-    mock_page.close = MagicMock()
-
-    mock_context = MagicMock()
-    mock_context.new_page.return_value = mock_page
-
-    yield mock_context
-
-    browser.close()
-    pw.stop()
-
-
-def test_scrape_toc_extracts_title_and_articles(mock_toc_context: MagicMock) -> None:
-    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
+def test_scrape_toc_extracts_title_and_articles(toc_html: str) -> None:
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(toc_html))
 
     assert toc.title == "The Atlantic September 2099"
     assert len(toc.articles) == 3
@@ -57,59 +42,54 @@ def test_scrape_toc_extracts_title_and_articles(mock_toc_context: MagicMock) -> 
         assert "/games/" not in a.url
 
 
-def test_scrape_toc_deduplicates_links(mock_toc_context: MagicMock) -> None:
+def test_scrape_toc_deduplicates_links(toc_html: str) -> None:
     """The fixture has a duplicate link for the first article; it should appear only once."""
-    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(toc_html))
 
     urls = [a.url for a in toc.articles]
     assert len(urls) == len(set(urls))
 
 
-def test_scrape_toc_extracts_cover_image_url(mock_toc_context: MagicMock) -> None:
+def test_scrape_toc_extracts_cover_image_url(toc_html: str) -> None:
     """The fixture has a cover <img> with class IssueDescription_cover__*."""
-    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(toc_html))
 
     assert toc.cover_image_url == "https://cdn.example.com/covers/2099-09-cover.jpg"
 
 
 def test_scrape_toc_cover_image_url_none_when_missing() -> None:
     """When there is no cover image element, cover_image_url should be None."""
-    from playwright.sync_api import sync_playwright
-
     html = """
     <html><body>
       <h1>No Cover Issue</h1>
       <a href="/magazine/2099/09/article/111/">An Article</a>
     </body></html>
     """
-    pw = sync_playwright().start()
-    browser = pw.chromium.launch()
-    page = browser.new_page()
-    page.set_content(html)
-
-    mock_page = MagicMock(wraps=page)
-    mock_page.goto = MagicMock()
-    mock_page.close = MagicMock()
-
-    mock_context = MagicMock()
-    mock_context.new_page.return_value = mock_page
-
-    try:
-        toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_context)
-        assert toc.cover_image_url is None
-    finally:
-        browser.close()
-        pw.stop()
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(html))
+    assert toc.cover_image_url is None
 
 
-def test_scrape_toc_normalizes_relative_urls(mock_toc_context: MagicMock) -> None:
+def test_scrape_toc_normalizes_relative_urls(toc_html: str) -> None:
     """Relative hrefs should be expanded to absolute URLs."""
-    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
+    toc = scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(toc_html))
 
     last = toc.articles[-1]
     assert last.title == "The Last Library on Mars"
     assert last.url.startswith("https://")
     assert "/magazine/2099/09/the-last-library-on-mars/333333/" in last.url
+
+
+def test_scrape_toc_raises_on_block_page() -> None:
+    with pytest.raises(BlockedError):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/", make_session(BLOCKED_HTML))
+
+
+def test_scrape_toc_raises_on_403(toc_html: str) -> None:
+    with pytest.raises(BlockedError, match="403"):
+        scrape_toc(
+            "https://www.example.com/magazine/toc/2099/09/",
+            make_session(toc_html, status_code=403),
+        )
 
 
 @pytest.fixture()
@@ -118,37 +98,13 @@ def article_html() -> str:
 
 
 @pytest.fixture()
-def mock_article_browser(article_html: str) -> Generator[MagicMock]:
-    """Build a mock BrowserContext whose pages serve the article fixture HTML."""
-    from playwright.sync_api import sync_playwright
-
-    pw = sync_playwright().start()
-    real_browser = pw.chromium.launch()
-    page = real_browser.new_page()
-    page.set_content(article_html)
-
-    # Wrap so goto is a no-op (content already loaded) and close is harmless
-    mock_page = MagicMock(wraps=page)
-    mock_page.goto = MagicMock()
-    mock_page.close = MagicMock()
-
-    mock_browser = MagicMock()
-    mock_browser.new_page.return_value = mock_page
-
-    yield mock_browser
-
-    real_browser.close()
-    pw.stop()
-
-
-@pytest.fixture()
-def scraped_article(mock_article_browser: MagicMock) -> Article:
+def scraped_article(article_html: str) -> Article:
     """Run scrape_article with the fixture and return the populated Article."""
     article = Article(
         title="The Quantum Gardening Revolution",
         url="https://example.com/magazine/2099/09/quantum-gardening/111111/",
     )
-    scrape_article(article, mock_article_browser)
+    scrape_article(article, make_session(article_html))
     return article
 
 
@@ -204,42 +160,32 @@ def test_scrape_article_extracts_author(scraped_article: Article) -> None:
     assert scraped_article.author == "Zara Nova"
 
 
+def test_scrape_article_raises_on_block_page() -> None:
+    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
+    with pytest.raises(BlockedError):
+        scrape_article(article, make_session(BLOCKED_HTML))
+    assert article.content is None
+
+
+def test_scrape_article_raises_on_403(article_html: str) -> None:
+    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
+    with pytest.raises(BlockedError, match="403"):
+        scrape_article(article, make_session(article_html, status_code=403))
+
+
 @pytest.fixture()
 def multi_hr_html() -> str:
     return (FIXTURES_DIR / "article_multi_hr.html").read_text()
 
 
 @pytest.fixture()
-def mock_multi_hr_browser(multi_hr_html: str) -> Generator[MagicMock]:
-    """Build a mock BrowserContext whose pages serve the multi-<hr> fixture."""
-    from playwright.sync_api import sync_playwright
-
-    pw = sync_playwright().start()
-    real_browser = pw.chromium.launch()
-    page = real_browser.new_page()
-    page.set_content(multi_hr_html)
-
-    mock_page = MagicMock(wraps=page)
-    mock_page.goto = MagicMock()
-    mock_page.close = MagicMock()
-
-    mock_browser = MagicMock()
-    mock_browser.new_page.return_value = mock_page
-
-    yield mock_browser
-
-    real_browser.close()
-    pw.stop()
-
-
-@pytest.fixture()
-def scraped_multi_hr_article(mock_multi_hr_browser: MagicMock) -> Article:
+def scraped_multi_hr_article(multi_hr_html: str) -> Article:
     """Run scrape_article on the multi-<hr> fixture."""
     article = Article(
         title="Multi-Section Article",
         url="https://example.com/magazine/2099/09/multi-section/999999/",
     )
-    scrape_article(article, mock_multi_hr_browser)
+    scrape_article(article, make_session(multi_hr_html))
     return article
 
 
@@ -272,58 +218,3 @@ def test_scrape_article_multi_hr_extracts_subtitle_and_author(
     """Subtitle and author should be extracted from the multi-<hr> fixture."""
     assert scraped_multi_hr_article.subtitle == "An article with mid-body horizontal rules."
     assert scraped_multi_hr_article.author == "Test Writer"
-
-
-def test_scrape_toc_waits_for_domcontentloaded(mock_toc_context: MagicMock) -> None:
-    """theatlantic.com never reaches network idle, so networkidle must not come back.
-
-    Ads and analytics poll continuously; waiting for networkidle made every
-    TOC scrape time out after 30 seconds.
-    """
-    scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
-
-    mock_page = mock_toc_context.new_page.return_value
-    assert mock_page.goto.call_args.kwargs["wait_until"] == "domcontentloaded"
-
-
-def test_scrape_toc_closes_its_page_but_not_the_context(mock_toc_context: MagicMock) -> None:
-    """The page is closed, but the shared context stays open for the article fetches."""
-    scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
-
-    mock_toc_context.new_page.return_value.close.assert_called_once()
-    mock_toc_context.close.assert_not_called()
-
-
-BLOCKED_HTML = """
-<html><head><title>Your access has been blocked – The Atlantic</title></head>
-<body><h1>Your access has been blocked.</h1></body></html>
-"""
-
-
-@pytest.mark.parametrize("toc_html", [BLOCKED_HTML])
-def test_scrape_toc_raises_on_block_page(mock_toc_context: MagicMock) -> None:
-    with pytest.raises(BlockedError):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
-
-
-def test_scrape_toc_raises_on_403(mock_toc_context: MagicMock) -> None:
-    page = mock_toc_context.new_page.return_value
-    page.goto.return_value = MagicMock(status=403)
-    with pytest.raises(BlockedError, match="403"):
-        scrape_toc("https://www.example.com/magazine/toc/2099/09/", mock_toc_context)
-
-
-@pytest.mark.parametrize("article_html", [BLOCKED_HTML])
-def test_scrape_article_raises_on_block_page(mock_article_browser: MagicMock) -> None:
-    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
-    with pytest.raises(BlockedError):
-        scrape_article(article, mock_article_browser)
-    assert article.content is None
-
-
-def test_scrape_article_raises_on_403(mock_article_browser: MagicMock) -> None:
-    mock_article_browser.new_page.return_value.goto.return_value = MagicMock(status=403)
-    article = Article(title="Blocked", url="https://example.com/magazine/2099/09/x/1/")
-    with pytest.raises(BlockedError, match="403"):
-        scrape_article(article, mock_article_browser)
-    mock_article_browser.new_page.return_value.close.assert_called_once()

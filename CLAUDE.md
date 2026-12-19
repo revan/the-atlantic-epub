@@ -8,7 +8,6 @@ Magazine Scraper — a pipeline that scrapes a magazine website into an EPUB fil
 
 ```bash
 uv sync
-uv run playwright install chromium
 ```
 
 ## Commands
@@ -28,9 +27,9 @@ uv run playwright install chromium
 - Use **dataclasses** for data models (see `models.py`).
 - **No async APIs.** Use synchronous functions throughout; do not use `async`/`await` or `asyncio`.
 - Use **type hints** on all function signatures.
-- **Rate limiting.** Add a one-second sleep (`time.sleep(1)`) after every network call to comply with rate limiting.
+- **Rate limiting.** Pause after every network call to comply with rate limiting; use `polite_sleep()` in `pipeline.py` (a one-second floor plus jitter).
 - **No login.** Scraping runs anonymously on purpose; see the docstring in `auth.py`. Do not add a credential flow — the site's reCAPTCHA rejects it.
-- **`wait_until`.** Never use `networkidle` on theatlantic.com; it never settles. Use `domcontentloaded`.
+- **Fetching.** We fetch server-rendered HTML with `curl_cffi` impersonating Chrome (see `auth.py`), not a headless browser: Chromium either gets a Cloudflare 403 (old headless) or can't render on constrained hosts like a NAS. Keep the impersonated fingerprint; don't reintroduce Playwright.
 - Pre-commit hooks handle linting, formatting, and type checking automatically.
 
 ## Frontend

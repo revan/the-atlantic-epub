@@ -5,11 +5,11 @@ import time
 from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
-from urllib.request import Request, urlopen
 
+from curl_cffi.requests import Session
 from PIL import Image
 
-from magazine_scraper.auth import USER_AGENT, browser_context
+from magazine_scraper.auth import http_session, request_timeout
 from magazine_scraper.epub_builder import build_epub
 from magazine_scraper.scraper import scrape_article, scrape_toc
 from magazine_scraper.writer import write_epub
@@ -60,10 +60,9 @@ def convert_to_baseline_jpeg(image_data: bytes) -> bytes:
     return output.getvalue()
 
 
-def download_cover_image(url: str) -> bytes:
+def download_cover_image(url: str, session: Session) -> bytes:
     """Download the cover image and return it as baseline JPEG bytes."""
-    request = Request(url, headers={"User-Agent": USER_AGENT})
-    data: bytes = urlopen(request).read()  # noqa: S310
+    data: bytes = session.get(url, timeout=request_timeout()).content
     polite_sleep()  # rate-limit
     return convert_to_baseline_jpeg(data)
 
@@ -76,15 +75,14 @@ def run_pipeline(toc_url: str, output_dir: Path, progress: ProgressCallback | No
         if progress is not None:
             progress(step, done, total)
 
-    # One browser context spans the whole run — the table of contents and every
-    # article — so the Cloudflare clearance cookie earned on the first page is
-    # reused instead of re-challenging on each request.
-    logger.info("Opening browser context")
-    with browser_context() as context:
+    # One session spans the whole run — the table of contents and every article
+    # — so cookies (any Cloudflare clearance included) carry across requests.
+    logger.info("Opening HTTP session")
+    with http_session() as session:
         # Step 1: Scrape table of contents
         report("scraping table of contents")
         logger.info("Scraping table of contents from %s", toc_url)
-        toc = scrape_toc(toc_url, context)
+        toc = scrape_toc(toc_url, session)
         logger.info("Found %d articles in '%s'", len(toc.articles), toc.title)
         polite_sleep()
 
@@ -93,7 +91,7 @@ def run_pipeline(toc_url: str, output_dir: Path, progress: ProgressCallback | No
         if toc.cover_image_url:
             report("downloading cover image")
             logger.info("Downloading cover image from %s", toc.cover_image_url)
-            cover_image = download_cover_image(toc.cover_image_url)
+            cover_image = download_cover_image(toc.cover_image_url, session)
             logger.info("Cover image downloaded (%d bytes)", len(cover_image))
 
         # Step 3: Scrape each article
@@ -102,7 +100,7 @@ def run_pipeline(toc_url: str, output_dir: Path, progress: ProgressCallback | No
         for i, a in enumerate(toc.articles, start=1):
             logger.info("Scraping article %d/%d: %s", i, total, a.title)
             report("scraping articles", i, total)
-            scrape_article(a, context)
+            scrape_article(a, session)
             polite_sleep()
 
     logger.info("All articles scraped")

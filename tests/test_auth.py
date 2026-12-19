@@ -2,74 +2,46 @@ from unittest.mock import patch
 
 import pytest
 
-from magazine_scraper.auth import USER_AGENT, browser_context
+from magazine_scraper.auth import USER_AGENT, http_session, request_timeout
 
 
 def test_user_agent_is_not_headless() -> None:
-    """Playwright's default HeadlessChrome user agent gets a 403 block page."""
+    """A browser-like user agent; nothing that advertises automation."""
     assert "Headless" not in USER_AGENT
 
 
 def test_user_agent_advertises_linux() -> None:
-    """A Linux UA matches the Docker runtime; a macOS UA read as inconsistent."""
+    """A Linux UA matches the container it runs in."""
     assert "Linux" in USER_AGENT
 
 
-def test_browser_context_uses_new_headless_full_browser(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Default: new headless on the full browser (channel=chromium) with the desktop UA.
+def test_http_session_impersonates_chrome(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Default session impersonates Chrome's fingerprint and sends the desktop UA."""
+    monkeypatch.delenv("SCRAPER_IMPERSONATE", raising=False)
+    with patch("magazine_scraper.auth.Session") as session_cls:
+        with http_session() as session:
+            assert session is session_cls.return_value
 
-    The full browser shares the fingerprint Cloudflare accepts, unlike the old
-    chrome-headless-shell, and needs no display.
-    """
-    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
-    with patch("magazine_scraper.auth.sync_playwright") as sp:
-        pw = sp.return_value.start.return_value
-        browser = pw.chromium.launch.return_value
-        with browser_context() as ctx:
-            assert ctx is browser.new_context.return_value
-
-    kwargs = pw.chromium.launch.call_args.kwargs
-    assert kwargs["headless"] is True
-    assert kwargs["channel"] == "chromium"
-    assert browser.new_context.call_args.kwargs["user_agent"] == USER_AGENT
+    assert session_cls.call_args.kwargs["impersonate"] == "chrome"
+    session_cls.return_value.headers.__setitem__.assert_called_with("User-Agent", USER_AGENT)
+    session_cls.return_value.close.assert_called_once()
 
 
-def test_browser_context_hardens_chromium_launch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Container-hardening flags keep Chromium from wedging on a constrained host."""
-    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
-    with patch("magazine_scraper.auth.sync_playwright") as sp:
-        pw = sp.return_value.start.return_value
-        with browser_context():
+def test_http_session_honors_impersonate_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SCRAPER_IMPERSONATE pins a specific Chrome fingerprint."""
+    monkeypatch.setenv("SCRAPER_IMPERSONATE", "chrome124")
+    with patch("magazine_scraper.auth.Session") as session_cls:
+        with http_session():
             pass
 
-    args = pw.chromium.launch.call_args.kwargs["args"]
-    assert "--no-sandbox" in args
-    assert "--disable-dev-shm-usage" in args
-    assert "--disable-gpu" in args
+    assert session_cls.call_args.kwargs["impersonate"] == "chrome124"
 
 
-def test_browser_context_sets_default_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every operation is time-bounded so a stuck page fails instead of hanging."""
-    monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
-    monkeypatch.setenv("SCRAPER_TIMEOUT_SECONDS", "45")
-    with patch("magazine_scraper.auth.sync_playwright") as sp:
-        pw = sp.return_value.start.return_value
-        context = pw.chromium.launch.return_value.new_context.return_value
-        with browser_context():
-            pass
-
-    context.set_default_navigation_timeout.assert_called_once_with(45_000)
-    context.set_default_timeout.assert_called_once_with(45_000)
+def test_request_timeout_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SCRAPER_TIMEOUT_SECONDS", raising=False)
+    assert request_timeout() == 30
 
 
-def test_browser_context_can_run_headful(monkeypatch: pytest.MonkeyPatch) -> None:
-    """SCRAPER_HEADLESS=0 runs headful (for a host with a real or Xvfb display)."""
-    monkeypatch.setenv("SCRAPER_HEADLESS", "0")
-    with patch("magazine_scraper.auth.sync_playwright") as sp:
-        pw = sp.return_value.start.return_value
-        with browser_context():
-            pass
-
-    assert pw.chromium.launch.call_args.kwargs["headless"] is False
+def test_request_timeout_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCRAPER_TIMEOUT_SECONDS", "90")
+    assert request_timeout() == 90
