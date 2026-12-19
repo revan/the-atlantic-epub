@@ -43,13 +43,15 @@ LAUNCH_ARGS = [
 def _headless() -> bool:
     """Whether to launch Chromium headless.
 
-    Default is headful: Cloudflare's managed (invisible) challenge passes far
-    more often for a real-looking headful browser than for headless Chromium,
-    which it detects regardless of user agent.  In Docker we run headful under
-    Xvfb (see the Dockerfile).  Set ``SCRAPER_HEADLESS=1`` for environments
-    without a display where headful cannot start.
+    Default is headless, using the *new* headless mode together with
+    ``channel="chromium"`` below.  That runs the full browser (not the old
+    ``chrome-headless-shell``), so it shares the full browser's TLS/HTTP2
+    fingerprint — the thing Cloudflare actually accepts — while needing no
+    display, so it runs where headful cannot (e.g. a NAS whose Chromium wedges
+    creating a window).  Set ``SCRAPER_HEADLESS=0`` to run headful, which needs
+    a real or virtual (Xvfb) display.
     """
-    return os.environ.get("SCRAPER_HEADLESS", "0") == "1"
+    return os.environ.get("SCRAPER_HEADLESS", "1") != "0"
 
 
 def _timeout_ms() -> int:
@@ -78,7 +80,14 @@ def browser_context() -> Generator[BrowserContext, None, None]:
             ...
     """
     pw = sync_playwright().start()
-    browser = pw.chromium.launch(headless=_headless(), args=LAUNCH_ARGS)
+    # channel="chromium" selects the full browser so headless uses the new
+    # headless mode (not chrome-headless-shell); both modes then present the
+    # same fingerprint Cloudflare accepts.
+    browser = pw.chromium.launch(
+        channel="chromium",
+        headless=_headless(),
+        args=LAUNCH_ARGS,
+    )
     try:
         context = browser.new_context(user_agent=USER_AGENT)
         timeout = _timeout_ms()

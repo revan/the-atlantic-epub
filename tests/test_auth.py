@@ -15,10 +15,14 @@ def test_user_agent_advertises_linux() -> None:
     assert "Linux" in USER_AGENT
 
 
-def test_browser_context_is_headful_and_sets_user_agent(
+def test_browser_context_uses_new_headless_full_browser(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Headful (so Cloudflare's challenge passes) with the desktop UA on the context."""
+    """Default: new headless on the full browser (channel=chromium) with the desktop UA.
+
+    The full browser shares the fingerprint Cloudflare accepts, unlike the old
+    chrome-headless-shell, and needs no display.
+    """
     monkeypatch.delenv("SCRAPER_HEADLESS", raising=False)
     with patch("magazine_scraper.auth.sync_playwright") as sp:
         pw = sp.return_value.start.return_value
@@ -26,7 +30,9 @@ def test_browser_context_is_headful_and_sets_user_agent(
         with browser_context() as ctx:
             assert ctx is browser.new_context.return_value
 
-    assert pw.chromium.launch.call_args.kwargs["headless"] is False
+    kwargs = pw.chromium.launch.call_args.kwargs
+    assert kwargs["headless"] is True
+    assert kwargs["channel"] == "chromium"
     assert browser.new_context.call_args.kwargs["user_agent"] == USER_AGENT
 
 
@@ -58,12 +64,12 @@ def test_browser_context_sets_default_timeouts(monkeypatch: pytest.MonkeyPatch) 
     context.set_default_timeout.assert_called_once_with(45_000)
 
 
-def test_browser_context_honors_headless_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """SCRAPER_HEADLESS=1 forces headless for environments without a display."""
-    monkeypatch.setenv("SCRAPER_HEADLESS", "1")
+def test_browser_context_can_run_headful(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SCRAPER_HEADLESS=0 runs headful (for a host with a real or Xvfb display)."""
+    monkeypatch.setenv("SCRAPER_HEADLESS", "0")
     with patch("magazine_scraper.auth.sync_playwright") as sp:
         pw = sp.return_value.start.return_value
         with browser_context():
             pass
 
-    assert pw.chromium.launch.call_args.kwargs["headless"] is True
+    assert pw.chromium.launch.call_args.kwargs["headless"] is False

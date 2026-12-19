@@ -18,14 +18,10 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/usr/local \
     OUTPUT_DIR=/data/output \
-    FRONTEND_DIR=/app/static \
-    DISPLAY=:99
+    FRONTEND_DIR=/app/static
 
-# xvfb provides the virtual display the headful browser needs; running Chromium
-# headful (rather than headless) is what gets us past Cloudflare's challenge.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
-        xvfb \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
@@ -45,7 +41,4 @@ COPY --from=frontend /build/dist ./static
 VOLUME ["/data"]
 EXPOSE 8000
 
-# Start the virtual X display (DISPLAY=:99) in the background, then exec uvicorn
-# so it is PID 1 and receives signals.  Chromium launches headful against :99.
-CMD ["sh", "-c", \
-     "Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp & exec uvicorn magazine_scraper.server:app --host 0.0.0.0 --port 8000"]
+CMD ["uvicorn", "magazine_scraper.server:app", "--host", "0.0.0.0", "--port", "8000"]
