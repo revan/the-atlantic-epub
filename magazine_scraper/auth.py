@@ -18,9 +18,12 @@ from contextlib import contextmanager
 from playwright.sync_api import BrowserContext, sync_playwright
 
 # The site serves a 403 "access has been blocked" page to Playwright's default
-# HeadlessChrome user agent, so present as desktop Chrome instead.
+# HeadlessChrome user agent, so present as desktop Chrome instead.  The platform
+# token must match the host the container actually runs on: Cloudflare flags a
+# macOS user agent coming from our Linux containers as inconsistent and issues a
+# challenge, so advertise Linux to match the Docker runtime.
 USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 )
 
