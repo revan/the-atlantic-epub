@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup, Tag
 from playwright.sync_api import BrowserContext, Response, sync_playwright
 
+from magazine_scraper.auth import USER_AGENT
 from magazine_scraper.models import Article, TableOfContents
 
 BLOCKED_TITLE = "Your access has been blocked"
@@ -24,7 +25,7 @@ def scrape_toc(url: str) -> TableOfContents:
     """Scrape the Table of Contents page to extract article URLs."""
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page()
+        page = browser.new_page(user_agent=USER_AGENT)
         response = page.goto(url, wait_until="domcontentloaded")
         check_not_blocked(url, response, page.title())
 

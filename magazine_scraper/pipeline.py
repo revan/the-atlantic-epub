@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 from PIL import Image
 
-from magazine_scraper.auth import browser_context
+from magazine_scraper.auth import USER_AGENT, browser_context
 from magazine_scraper.epub_builder import build_epub
 from magazine_scraper.scraper import scrape_article, scrape_toc
 from magazine_scraper.writer import write_epub
@@ -50,7 +50,7 @@ def convert_to_baseline_jpeg(image_data: bytes) -> bytes:
 
 def download_cover_image(url: str) -> bytes:
     """Download the cover image and return it as baseline JPEG bytes."""
-    request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    request = Request(url, headers={"User-Agent": USER_AGENT})
     data: bytes = urlopen(request).read()  # noqa: S310
     time.sleep(1)  # rate-limit
     return convert_to_baseline_jpeg(data)

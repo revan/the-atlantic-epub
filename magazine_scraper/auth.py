@@ -17,6 +17,13 @@ from contextlib import contextmanager
 
 from playwright.sync_api import BrowserContext, sync_playwright
 
+# The site serves a 403 "access has been blocked" page to Playwright's default
+# HeadlessChrome user agent, so present as desktop Chrome instead.
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+)
+
 
 @contextmanager
 def browser_context() -> Generator[BrowserContext, None, None]:
@@ -31,7 +38,7 @@ def browser_context() -> Generator[BrowserContext, None, None]:
     pw = sync_playwright().start()
     browser = pw.chromium.launch()
     try:
-        yield browser.new_context()
+        yield browser.new_context(user_agent=USER_AGENT)
     finally:
         browser.close()
         pw.stop()

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from magazine_scraper.auth import USER_AGENT
 from magazine_scraper.models import Article
 from magazine_scraper.scraper import BlockedError, scrape_article, scrape_toc
 
@@ -298,6 +299,16 @@ def test_scrape_toc_waits_for_domcontentloaded(mock_playwright: MagicMock) -> No
 
     mock_page = mock_playwright.chromium.launch.return_value.new_page.return_value
     assert mock_page.goto.call_args.kwargs["wait_until"] == "domcontentloaded"
+
+
+def test_scrape_toc_sends_chrome_user_agent(mock_playwright: MagicMock) -> None:
+    """The default HeadlessChrome user agent gets a 403 block page."""
+    with patch("magazine_scraper.scraper.sync_playwright", return_value=mock_playwright):
+        scrape_toc("https://www.example.com/magazine/toc/2099/09/")
+
+    new_page = mock_playwright.chromium.launch.return_value.new_page
+    assert new_page.call_args.kwargs["user_agent"] == USER_AGENT
+    assert "Headless" not in USER_AGENT
 
 
 BLOCKED_HTML = """
